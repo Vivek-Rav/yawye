@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
-import { GoogleGenerativeAI } from "@google/generative-ai";
-import { GEMINI_PROMPT_TEMPLATE, parseGeminiResponse } from "@/lib/gemini";
+import { GoogleGenAI } from "@google/genai";
+import {
+  GEMINI_MODEL,
+  GEMINI_PROMPT_TEMPLATE,
+  SCAN_RESULT_JSON_SCHEMA,
+  parseGeminiResponse,
+} from "@/lib/gemini";
 import { stripDataURIPrefix } from "@/lib/utils";
 import { verifyToken, getDailyScanCountAdmin, isValidTimezone } from "@/lib/firebaseAdmin";
 
@@ -133,25 +138,46 @@ export async function POST(request: Request) {
 
     const { base64, mimeType } = stripDataURIPrefix(image);
 
-    const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
+    const ai = new GoogleGenAI({ apiKey });
 
     const prompt = GEMINI_PROMPT_TEMPLATE.replace(
       "${userContext}",
-      sanitizedContext
+      () => sanitizedContext
     );
 
-    const response = await model.generateContent([
-      {
-        inlineData: {
-          data: base64,
-          mimeType,
+    const interaction = await ai.interactions.create({
+      model: GEMINI_MODEL,
+      store: false,
+      input: [
+        {
+          type: "user_input",
+          content: [
+            {
+              type: "image",
+              data: base64,
+              mime_type: mimeType,
+            },
+            {
+              type: "text",
+              text: prompt,
+            },
+          ],
         },
+      ],
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: SCAN_RESULT_JSON_SCHEMA,
       },
-      { text: prompt },
-    ]);
+    });
 
-    const rawText = response.response.text();
+    const rawText = interaction.output_text;
+    if (!rawText) {
+      throw new Error(
+        `Gemini returned an empty response (status: ${interaction.status ?? "unknown"})`
+      );
+    }
+
     const result = parseGeminiResponse(rawText);
 
     return NextResponse.json(result);

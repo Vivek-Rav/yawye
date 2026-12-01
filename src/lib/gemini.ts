@@ -17,6 +17,92 @@ export interface ScanResult {
   burnOff: BurnOff;
 }
 
+export const GEMINI_MODEL = "gemini-4-hydrogen" as const;
+
+export const SCAN_RESULT_JSON_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    foodName: {
+      type: "string",
+      description:
+        "Name of the food (include brand if detected, e.g. 'Nespresso Livanto Pod'), or 'Mystery Bites' if no food is identified.",
+    },
+    calories: {
+      type: "integer",
+      minimum: 0,
+      description:
+        "Whole-number calorie count for the entire item or portion eaten in one go (0 if unidentified).",
+    },
+    ingredients: {
+      type: "array",
+      items: { type: "string" },
+      description: "List of key ingredients (empty array if unidentified).",
+    },
+    riskLevel: {
+      type: "string",
+      enum: ["high", "medium", "low"],
+      description: "Health risk classification.",
+    },
+    riskReason: {
+      type: "string",
+      description: "One sentence explaining why this risk level was assigned.",
+    },
+    humorComment: {
+      type: "string",
+      description:
+        "A mildly humorous, lighthearted comment about this food under 20 words.",
+    },
+    brandNote: {
+      type: ["string", "null"],
+      description:
+        "Brand, product name, serving size used, whether calories come from published data or an estimate, and nutritional differences from generic food; null if no specific brand is detected.",
+    },
+    burnOff: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        treadmill: {
+          type: "string",
+          description:
+            "Time on a treadmill at ~6 km/h to burn these calories, e.g. '30 min', or 'N/A' if calories are 0.",
+        },
+        cycling: {
+          type: "string",
+          description:
+            "Time and distance cycling at ~20 km/h, e.g. '22 min (9 km)', or 'N/A' if calories are 0.",
+        },
+        walking: {
+          type: "string",
+          description:
+            "Time and distance walking at ~5 km/h, e.g. '55 min (4.5 km)', or 'N/A' if calories are 0.",
+        },
+        running: {
+          type: "string",
+          description:
+            "Time and distance running at ~10 km/h, e.g. '18 min (3 km)', or 'N/A' if calories are 0.",
+        },
+        burnComment: {
+          type: "string",
+          description:
+            "A sarcastic, teasing one-liner under 20 words about the exercise cost.",
+        },
+      },
+      required: ["treadmill", "cycling", "walking", "running", "burnComment"],
+    },
+  },
+  required: [
+    "foodName",
+    "calories",
+    "ingredients",
+    "riskLevel",
+    "riskReason",
+    "humorComment",
+    "brandNote",
+    "burnOff",
+  ],
+};
+
 export const GEMINI_PROMPT_TEMPLATE = `You are a food identification and nutrition expert. Be as exact and precise as possible with calorie counts.
 
 PRECISION RULES you MUST follow:
@@ -95,11 +181,18 @@ export function parseGeminiResponse(rawText: string): ScanResult {
   const parsed = JSON.parse(cleaned);
 
   if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    typeof parsed.foodName !== "string" ||
     !parsed.foodName ||
     parsed.calories === undefined ||
+    parsed.calories === null ||
+    !Number.isFinite(Number(parsed.calories)) ||
     !Array.isArray(parsed.ingredients) ||
     !["high", "medium", "low"].includes(parsed.riskLevel) ||
+    typeof parsed.riskReason !== "string" ||
     !parsed.riskReason ||
+    typeof parsed.humorComment !== "string" ||
     !parsed.humorComment ||
     !parsed.burnOff ||
     typeof parsed.burnOff !== "object" ||
@@ -115,11 +208,11 @@ export function parseGeminiResponse(rawText: string): ScanResult {
   return {
     foodName: parsed.foodName,
     calories: Number(parsed.calories),
-    ingredients: parsed.ingredients,
+    ingredients: parsed.ingredients.map(String),
     riskLevel: parsed.riskLevel as ScanResult["riskLevel"],
     riskReason: parsed.riskReason,
     humorComment: parsed.humorComment,
-    brandNote: parsed.brandNote ?? null,
+    brandNote: typeof parsed.brandNote === "string" ? parsed.brandNote : null,
     burnOff: {
       treadmill: String(parsed.burnOff.treadmill),
       cycling: String(parsed.burnOff.cycling),
